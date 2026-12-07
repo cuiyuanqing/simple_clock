@@ -11,7 +11,7 @@ const SETTINGS_FILE = app.isPackaged
   ? path.join(app.getPath('userData'), 'settings.json')
   : path.join(__dirname, 'settings.json')
 
-const DEFAULTS = { width: 560, height: 190, opacity: 1, alwaysOnTop: true }
+const DEFAULTS = { width: 560, height: 190, opacity: 1, alwaysOnTop: true, wrap: false, bgColor: '#101418', fColor: '#e8eef4' }
 // 最小尺寸：代码级写死
 const MIN_W = 10
 const MIN_H = 10
@@ -51,6 +51,9 @@ function loadSettings() {
     if (Number.isFinite(raw.width) && raw.width >= MIN_W) s.width = Math.round(raw.width)
     if (Number.isFinite(raw.height) && raw.height >= MIN_H) s.height = Math.round(raw.height)
     if (Number.isFinite(raw.opacity)) s.opacity = Math.min(1, Math.max(0.05, raw.opacity))
+    if (typeof raw.wrap === 'boolean') s.wrap = raw.wrap
+    if (typeof raw.bgColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(raw.bgColor)) s.bgColor = raw.bgColor
+    if (typeof raw.fColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(raw.fColor)) s.fColor = raw.fColor
     s.alwaysOnTop = raw.alwaysOnTop !== false
     // 上次的窗口位置
     if (Number.isFinite(raw.x) && Number.isFinite(raw.y)) {
@@ -162,7 +165,7 @@ function openSettings() {
   if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.focus(); return }
   settingsWin = new BrowserWindow({
     width: 380,
-    height: 330,
+    height: 480,
     useContentSize: true,
     title: '时钟设置',
     autoHideMenuBar: true,
@@ -184,7 +187,10 @@ ipcMain.handle('settings:get', () => {
     width: alive ? win.getContentSize()[0] : settings.width,
     height: alive ? win.getContentSize()[1] : settings.height,
     opacity: alive ? win.getOpacity() : settings.opacity,
-    alwaysOnTop: alive ? win.isAlwaysOnTop() : settings.alwaysOnTop
+    alwaysOnTop: alive ? win.isAlwaysOnTop() : settings.alwaysOnTop,
+    wrap: settings.wrap,
+    bgColor: settings.bgColor,
+    fColor: settings.fColor
   }
 })
 
@@ -205,6 +211,16 @@ ipcMain.handle('settings:set-opacity', (e, v) => {
   saveSettings()
   if (win && !win.isDestroyed()) win.setOpacity(v)
   return v
+})
+
+ipcMain.handle('settings:set-display', (e, patch) => {
+  patch = patch || {}
+  if (typeof patch.wrap === 'boolean') settings.wrap = patch.wrap
+  if (typeof patch.bgColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(patch.bgColor)) settings.bgColor = patch.bgColor
+  if (typeof patch.fColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(patch.fColor)) settings.fColor = patch.fColor
+  saveSettings()
+  if (win && !win.isDestroyed()) win.webContents.send('display:changed', { wrap: settings.wrap, bgColor: settings.bgColor, fColor: settings.fColor })
+  return { wrap: settings.wrap, bgColor: settings.bgColor, fColor: settings.fColor }
 })
 
 ipcMain.handle('clock:set-always-on-top', (e, flag) => {

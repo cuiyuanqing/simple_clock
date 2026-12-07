@@ -4,14 +4,17 @@
 <meta charset="utf-8">
 <title>时钟设置</title>
 <style>
-  body { font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; background: #1b2128; color: #dfe7ee; margin: 0; padding: 16px; font-size: 13px; }
+  body { font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; background: #1b2128; color: #dfe7ee; margin: 0; padding: 14px 16px; font-size: 13px; }
   h3 { margin: 0 0 4px; font-size: 14px; color: #8fd0ff; }
-  .row { margin: 14px 0; }
+  .row { margin: 12px 0; }
   input[type=text] { width: 190px; padding: 4px 6px; background: #10151b; color: #e8eef4; border: 1px solid #39434e; border-radius: 4px; }
   button { padding: 4px 12px; margin-left: 8px; background: #2563eb; border: none; color: #fff; border-radius: 4px; cursor: pointer; }
   button:hover { background: #1d4ed8; }
   .tip { color: #7d8894; font-size: 12px; line-height: 1.6; }
   input[type=range] { width: 190px; vertical-align: middle; }
+  input[type=color] { width: 46px; height: 26px; padding: 0; border: 1px solid #39434e; border-radius: 4px; background: #10151b; vertical-align: middle; cursor: pointer; }
+  input[type=checkbox] { vertical-align: middle; }
+  label { vertical-align: middle; margin-right: 12px; }
   .val { color: #8fd0ff; margin-left: 6px; }
   #msg { color: #4ade80; margin-left: 8px; }
   #msg.err { color: #f87171; }
@@ -26,7 +29,18 @@
     <button id="applySize">应用</button><span id="msg"></span>
   </div>
   <div class="tip">格式：宽,高（像素），如 100,20。时间文字会自动铺满整个窗口。</div>
-  <h3 style="margin-top:22px">窗口透明度</h3>
+  <h3 style="margin-top:16px">显示行数</h3>
+  <div class="row">
+    <label><input type="checkbox" id="wrap"> 两行显示（时间 / 日期）</label>
+  </div>
+  <div class="tip">勾选后 HH:mm:ss 一行、YYYY-MM-DD 一行，各自铺满所在半区；取消则恢复原来的单行铺满。</div>
+  <h3 style="margin-top:16px">颜色</h3>
+  <div class="row">
+    <label>背景 <input type="color" id="bgColor"></label>
+    <label>字体 <input type="color" id="fColor"></label>
+  </div>
+  <div class="tip">改完即生效并自动保存。背景透明靠下面的「窗口透明度」滑块，两者叠加生效。</div>
+  <h3 style="margin-top:16px">窗口透明度</h3>
   <div class="row">
     <input type="range" id="opacity" min="10" max="100" step="5">
     <span class="val" id="opacityVal"></span>
@@ -38,11 +52,21 @@
     const msg = document.getElementById('msg')
     const opacity = document.getElementById('opacity')
     const opacityVal = document.getElementById('opacityVal')
+    const wrap = document.getElementById('wrap')
+    const bgColor = document.getElementById('bgColor')
+    const fColor = document.getElementById('fColor')
+
+    function saveDisplay() {
+      api.setDisplay({ wrap: wrap.checked, bgColor: bgColor.value, fColor: fColor.value })
+    }
 
     api.getSettings().then(s => {
       sizeInput.value = s.width + ',' + s.height
       opacity.value = Math.round(s.opacity * 100)
       opacityVal.textContent = opacity.value + '%'
+      wrap.checked = !!s.wrap
+      bgColor.value = /^#[0-9a-fA-F]{6}$/.test(s.bgColor) ? s.bgColor : '#101418'
+      fColor.value = /^#[0-9a-fA-F]{6}$/.test(s.fColor) ? s.fColor : '#e8eef4'
     })
 
     document.getElementById('applySize').onclick = async () => {
@@ -58,6 +82,10 @@
       opacity.value = Math.round(v * 100)
       opacityVal.textContent = opacity.value + '%'
     }
+
+    wrap.onchange = saveDisplay
+    bgColor.oninput = saveDisplay
+    fColor.oninput = saveDisplay
   </script>
 </body>
 </html>
