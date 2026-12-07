@@ -49,7 +49,7 @@
       const m = sizeInput.value.match(/^\s*(\d+)\s*[,，]\s*(\d+)\s*$/)
       if (!m) { msg.textContent = '格式应为 宽,高'; msg.className = 'err'; return }
       const ok = await api.setSize(+m[1], +m[2])
-      msg.textContent = ok ? '已应用 ✓' : '尺寸无效（最小 40×24）'
+      msg.textContent = ok ? '已应用 ✓' : '尺寸无效（最小 10×10）'
       msg.className = ok ? '' : 'err'
     }
 

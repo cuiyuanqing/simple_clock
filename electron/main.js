@@ -2,17 +2,33 @@ const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage } = require('electr
 const path = require('path')
 const fs = require('fs')
 
-const SETTINGS_FILE = path.join(__dirname, 'settings.json')
+// 便携版 exe：配置放在 exe 旁边的 data 目录，跟着 exe 走
+if (app.isPackaged && process.env.PORTABLE_EXECUTABLE_DIR) {
+  app.setPath('userData', path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'data'))
+}
+
+const SETTINGS_FILE = app.isPackaged
+  ? path.join(app.getPath('userData'), 'settings.json')
+  : path.join(__dirname, 'settings.json')
+
 const DEFAULTS = { width: 560, height: 190, opacity: 1, alwaysOnTop: true }
+// 最小尺寸：代码级写死
+const MIN_W = 10
+const MIN_H = 10
 
 function loadSettings() {
   try {
     const raw = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8'))
     const s = { ...DEFAULTS }
-    if (Number.isFinite(raw.width) && raw.width >= 40) s.width = Math.round(raw.width)
-    if (Number.isFinite(raw.height) && raw.height >= 24) s.height = Math.round(raw.height)
+    if (Number.isFinite(raw.width) && raw.width >= MIN_W) s.width = Math.round(raw.width)
+    if (Number.isFinite(raw.height) && raw.height >= MIN_H) s.height = Math.round(raw.height)
     if (Number.isFinite(raw.opacity)) s.opacity = Math.min(1, Math.max(0.05, raw.opacity))
     s.alwaysOnTop = raw.alwaysOnTop !== false
+    // 上次的窗口位置
+    if (Number.isFinite(raw.x) && Number.isFinite(raw.y)) {
+      s.x = Math.round(raw.x)
+      s.y = Math.round(raw.y)
+    }
     return s
   } catch (e) {
     return { ...DEFAULTS }
@@ -30,12 +46,12 @@ let settings = loadSettings()
 let quitting = false
 
 function createWindow() {
-  win = new BrowserWindow({
+  const opts = {
     width: settings.width,
     height: settings.height,
     useContentSize: true,
-    minWidth: 40,
-    minHeight: 24,
+    minWidth: MIN_W,
+    minHeight: MIN_H,
     frame: false,
     autoHideMenuBar: true,
     alwaysOnTop: settings.alwaysOnTop,
@@ -45,11 +61,35 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false
     }
-  })
+  }
+  if (Number.isFinite(settings.x) && Number.isFinite(settings.y)) {
+    opts.x = settings.x
+    opts.y = settings.y
+  }
+  win = new BrowserWindow(opts)
   Menu.setApplicationMenu(null)
   win.setAlwaysOnTop(settings.alwaysOnTop, 'screen-saver')
   win.setOpacity(settings.opacity)
   win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
+
+  // 大小和位置记忆：move / resize 防抖 300ms 后保存
+  let saveTimer = null
+  const saveBounds = () => {
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      if (win && !win.isDestroyed()) {
+        const b = win.getBounds()
+        settings.x = b.x
+        settings.y = b.y
+        settings.width = b.width
+        settings.height = b.height
+        saveSettings()
+      }
+    }, 300)
+  }
+  win.on('move', saveBounds)
+  win.on('resize', saveBounds)
+
   // 关闭窗口 = 隐藏到托盘，退出走托盘菜单
   win.on('close', (e) => {
     if (!quitting) {
@@ -65,6 +105,7 @@ function buildTrayMenu() {
   return Menu.buildFromTemplate([
     { label: '设置', click: openSettings },
     { label: '窗口置顶', type: 'checkbox', checked: onTop, click: (item) => toggleOnTop(item.checked) },
+    { label: '开机启动', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin, click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }) },
     { label: '重置位置', click: () => { if (win && !win.isDestroyed()) { win.center(); win.show() } } },
     { type: 'separator' },
     { label: '退出', click: () => { quitting = true; app.quit() } }
@@ -116,7 +157,7 @@ ipcMain.handle('settings:get', () => {
 
 ipcMain.handle('settings:set-size', (e, w, h) => {
   w = Math.round(Number(w)); h = Math.round(Number(h))
-  if (!Number.isFinite(w) || !Number.isFinite(h) || w < 40 || h < 24 || w > 8000 || h > 8000) return false
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w < MIN_W || h < MIN_H || w > 8000 || h > 8000) return false
   settings.width = w; settings.height = h
   saveSettings()
   if (win && !win.isDestroyed()) win.setContentSize(w, h)
