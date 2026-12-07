@@ -16,6 +16,34 @@ const DEFAULTS = { width: 560, height: 190, opacity: 1, alwaysOnTop: true }
 const MIN_W = 10
 const MIN_H = 10
 
+// —— Windows 最小尺寸修复 ——
+// Chromium 会给无边框窗口的最小跟踪尺寸强加原生非客户区内边距（实测高约 39px、宽约 32px），
+// minWidth/minHeight 与 setMinimumSize 都无法突破。用原生 DLL（native/mintrack.c 编译）
+// 在 WM_GETMINMAXINFO 里把 ptMinTrackSize 改回 MIN_W x MIN_H，让 10px 下限真正生效。
+// 注意：不能在 JS 里做 WndProc 回调（Electron 主进程重入 V8 会崩溃），必须纯 C 子类化。
+let minTrackFix = null
+function applyMinTrackFix(win) {
+  if (process.platform !== 'win32') return
+  try {
+    const koffi = require('koffi')
+    const dllPath = app.isPackaged
+      ? path.join(process.resourcesPath, 'mintrack.dll')
+      : path.join(__dirname, '..', 'native', 'mintrack.dll')
+    const dll = koffi.load(dllPath)
+    minTrackFix = {
+      install: dll.func('InstallMinTrackFix', 'void', ['int64', 'int', 'int']),
+      remove: dll.func('RemoveMinTrackFix', 'void', ['int64']),
+      query: dll.func('IsInstalled', 'int', ['int64'])
+    }
+    const buf = win.getNativeWindowHandle()
+    let hwnd = 0n
+    for (let i = 0; i < Math.min(buf.length, 8); i++) hwnd |= BigInt(buf[i]) << BigInt(8 * i)
+    minTrackFix.install(hwnd, MIN_W, MIN_H)
+    win.on('closed', () => { try { minTrackFix.remove(hwnd) } catch (e) {} })
+  } catch (err) {
+    console.error('min-track fix failed:', err)
+  }
+}
 function loadSettings() {
   try {
     const raw = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8'))
@@ -49,10 +77,11 @@ function createWindow() {
   const opts = {
     width: settings.width,
     height: settings.height,
-    useContentSize: true,
     minWidth: MIN_W,
     minHeight: MIN_H,
     frame: false,
+    thickFrame: false,
+    show: false,
     autoHideMenuBar: true,
     alwaysOnTop: settings.alwaysOnTop,
     title: '中国时间',
@@ -70,6 +99,10 @@ function createWindow() {
   Menu.setApplicationMenu(null)
   win.setAlwaysOnTop(settings.alwaysOnTop, 'screen-saver')
   win.setOpacity(settings.opacity)
+  win.setMinimumSize(MIN_W, MIN_H)
+  try { applyMinTrackFix(win) } catch (err) { console.error('min-track fix failed:', err) }
+  win.setBounds({ x: win.getBounds().x, y: win.getBounds().y, width: settings.width, height: settings.height })
+  win.show()
   win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
 
   // 大小和位置记忆：move / resize 防抖 300ms 后保存

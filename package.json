@@ -12,6 +12,7 @@
     "dist": "electron-builder --win"
   },
   "dependencies": {
+    "koffi": "^3.4.1",
     "vue": "^3.5.0"
   },
   "devDependencies": {
@@ -26,6 +27,15 @@
     "directories": {
       "output": "release"
     },
+    "extraResources": [
+      {
+        "from": "native/mintrack.dll",
+        "to": "mintrack.dll"
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/koffi/**"
+    ],
     "files": [
       "electron/**/*",
       "dist/**/*",
@@ -36,9 +46,7 @@
       "target": [
         {
           "target": "portable",
-          "arch": [
-            "x64"
-          ]
+          "arch": ["x64"]
         }
       ]
     },
