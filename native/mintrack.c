@@ -1,11 +1,10 @@
-// mintrack.c — 原生 WndProc 子类化：突破 Chromium 对无边框窗口强加的最小尺寸。
-// Chromium 在 WM_WINDOWPOSCHANGING 里把窗口尺寸钳到含原生边框内边距的值（实测高约 39px、宽约 32px），
-// 同时 WM_GETMINMAXINFO 的 ptMinTrackSize 也被同样钳制。这里在转发后把两个尺寸字段还原为
-// 调用方请求值，让 minWidth/minHeight (10x10) 真正生效。纯 C 实现，不回调 JS。
+// mintrack.c — 原生 WndProc 子类化：突破 Chromium 对无边框窗口强加的最小尺寸，
+// 并为 thickFrame:false 的无边框窗口自行实现边缘拖拽缩放热区（WM_NCHITTEST）。
 #include <windows.h>
 #include <stdio.h>
 
 #define MAX_SUBCLASS 4
+#define DEBUG_LOG 1
 
 static struct {
   HWND hwnd;
@@ -13,6 +12,40 @@ static struct {
   int minW;
   int minH;
 } g_sub[MAX_SUBCLASS];
+
+static void dbg(const char *fmt, ...) {
+#ifdef DEBUG_LOG
+  FILE *f = fopen("D:\\workspace\\simple_clock\\native\\ht-debug.log", "a");
+  if (f) { va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap); fclose(f); }
+#endif
+}
+
+static LRESULT MinTrackHitTest(HWND hwnd, LPARAM lp, LRESULT fallback) {
+  POINT pt;
+  pt.x = (short)(lp & 0xFFFF);
+  pt.y = (short)((lp >> 16) & 0xFFFF);
+  RECT rc;
+  if (!GetWindowRect(hwnd, &rc)) return fallback;
+  if (pt.x < rc.left || pt.x > rc.right || pt.y < rc.top || pt.y > rc.bottom) return fallback;
+  int w = rc.right - rc.left;
+  int h = rc.bottom - rc.top;
+  int band = (w < h ? w : h) / 4;
+  if (band > 6) band = 6;
+  if (band < 2) band = 2;
+  int left = (pt.x - rc.left) < band;
+  int right = (rc.right - pt.x) < band;
+  int top = (pt.y - rc.top) < band;
+  int bottom = (rc.bottom - pt.y) < band;
+  if (left && top) return HTTOPLEFT;
+  if (right && top) return HTTOPRIGHT;
+  if (left && bottom) return HTBOTTOMLEFT;
+  if (right && bottom) return HTBOTTOMRIGHT;
+  if (left) return HTLEFT;
+  if (right) return HTRIGHT;
+  if (top) return HTTOP;
+  if (bottom) return HTBOTTOM;
+  return fallback;
+}
 
 static LRESULT CALLBACK MinTrackWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   int idx = -1;
@@ -25,10 +58,16 @@ static LRESULT CALLBACK MinTrackWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     int reqW = pos->cx, reqH = pos->cy;
     LRESULT r = CallWindowProcW(orig, hwnd, msg, wp, lp);
     if (!(pos->flags & SWP_NOSIZE)) {
-      if (reqW >= g_sub[idx].minW) pos->cx = reqW;
-      if (reqH >= g_sub[idx].minH) pos->cy = reqH;
+      pos->cx = (reqW >= g_sub[idx].minW) ? reqW : g_sub[idx].minW;
+      pos->cy = (reqH >= g_sub[idx].minH) ? reqH : g_sub[idx].minH;
     }
     return r;
+  }
+  if (msg == WM_NCHITTEST && idx >= 0) {
+    LRESULT r = CallWindowProcW(orig, hwnd, msg, wp, lp);
+    LRESULT res = MinTrackHitTest(hwnd, lp, r);
+    dbg("ht lp=%llx orig=%lld res=%lld\n", (unsigned long long)lp, (long long)r, (long long)res);
+    return res;
   }
   LRESULT r = CallWindowProcW(orig, hwnd, msg, wp, lp);
   if (msg == WM_GETMINMAXINFO && idx >= 0 && lp) {
@@ -46,6 +85,7 @@ __declspec(dllexport) void __stdcall InstallMinTrackFix(HWND hwnd, int minW, int
       g_sub[i].minW = minW;
       g_sub[i].minH = minH;
       g_sub[i].orig = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)MinTrackWndProc);
+      dbg("install hwnd=%p orig=%p\n", (void *)hwnd, (void *)g_sub[i].orig);
       return;
     }
   }
