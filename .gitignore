@@ -3,3 +3,6 @@ dist
 release
 run.log
 electron/settings.json
+electron/debug-min.log
+*.lib
+*.pdb
