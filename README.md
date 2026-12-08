@@ -79,5 +79,6 @@ npm run dist
 - `e8c8cf4` 最小尺寸突破：native DLL + main.js koffi 集成
 - `21b0512` 两行显示开关、背景/字体颜色、2px 内边距
 - `e49728c` 2px 热区精确化 + skipTaskbar 探针确认 + README 同步
+- `3d7f7d3` 交互式拖拽缩放破地板：DLL 拦截 SC_SIZE|WMSZ 自有模态循环，拖拽可达 10×10（宽128/高39 限制消除）
 
 > 约定：代码、设计或需求每次更改都同步更新本 README 并 git 提交，保持文档与实际状态一致。
