@@ -1,6 +1,10 @@
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage } = require('electron')
 const path = require('path')
 const fs = require('fs')
+// Disable Chromium's native window occlusion tracker on Windows: when the clock is
+// fully covered (e.g. behind the taskbar) Chromium would mark it occluded/hidden and
+// freeze rendering, so the time stops updating. Needed for the translucent-taskbar use case.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 
 // 便携版 exe：配置放在 exe 旁边的 data 目录，跟着 exe 走
 if (app.isPackaged && process.env.PORTABLE_EXECUTABLE_DIR) {
@@ -90,6 +94,7 @@ function createWindow() {
     alwaysOnTop: settings.alwaysOnTop,
     title: '中国时间',
     webPreferences: {
+      backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false

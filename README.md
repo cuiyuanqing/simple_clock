@@ -26,6 +26,7 @@
 - **文字铺满**：每行一个 `<svg class="fill" viewBox="0 0 2000 300" preserveAspectRatio="none">`，内嵌 `<text textLength="2000" lengthAdjust="spacingAndGlyphs">`。单行时 svg `flex: 1 1 0` 占满整个内容区；两行时两个 svg 各占一半。宽、高两维独立拉伸，任意比例铺满
 - **配置持久化**：`electron/settings.json`（开发版）/ exe 旁 `data/settings.json`（便携版，经 `PORTABLE_EXECUTABLE_DIR` 重定向）。字段：`width/height/x/y/opacity/alwaysOnTop/wrap/bgColor/fColor`。颜色校验 `/^#[0-9a-fA-F]{3,8}$/`，move/resize 防抖 300ms 保存
 - **IPC**：`settings:get / set-size / set-opacity / set-display / clock:set-always-on-top / app:quit`；`set-display` 修改后向渲染层广播 `display:changed`，主界面免重启实时切换
+- **遮挡节流禁用**：`app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')`（关闭 Chromium 的 Windows 原生遮挡检测）+ 主窗口 `webPreferences.backgroundThrottling: false`——否则窗口被任务栏或其他窗口完全遮挡时会被标记为 occluded 并冻结渲染，时间不再走秒；两处关闭后时钟在任何遮挡状态下都每秒更新（透明任务栏下使用必需）
 - **mintrack.dll 原理**（`native/mintrack.c`，纯 C，无 JS 回调）：
   - `SetWindowLongPtrW` 子类化主窗口 WndProc（最多 4 个窗口）
   - **WM_WINDOWPOSCHANGING (0x46)**：先记下调用方请求的 cx/cy，转发给原 proc 后把 cx/cy 还原（低于 10 时钳到 10），消除 Chromium 在此处强加的含边框内边距钳制（39px/32px）
@@ -36,6 +37,7 @@
 
 ## 踩坑记录
 
+- **窗口被任务栏挡住后时间冻结**：Chromium 在 Windows 上有原生遮挡检测（CalculateNativeWinOcclusion），窗口被完全遮挡时会停止渲染、`visibilityState` 变 hidden，重新露出才恢复——把时钟放在透明任务栏后面使用必踩。解法：`disable-features=CalculateNativeWinOcclusion` + 主窗口 `backgroundThrottling:false`；验证方式：用置顶纯黑无边界窗体完全盖住时钟，CDP 读 `innerText` 每 3 秒采样持续前进
 - **系统 SC_SIZE 模态循环的地板（39/128 根因）**：拖拽模态循环的最小尺寸来自窗口非客户区度量（SM_CXMINTRACK=136/SM_CYMINTRACK=39 等），`WM_GETMINMAXINFO` 的覆写在循环内根本无效——循环一旦到达地板就停步，不再发 WM_WINDOWPOSCHANGING；且 thickframe 窗口的边缘拖拽按下**不发 WM_NCLBUTTONDOWN**，系统直接投递 `WM_SYSCOMMAND(SC_SIZE|WMSZ, lp=按下点)`。另查明 Electron 的 `NativeWindowViews::CanResize() = resizable_ && thick_frame_`，`thickFrame:false` 会让 NC 按下退化成整体移动循环。最终解法：DLL 拦截 `SC_SIZE|WMSZ`，用纯 C 自有模态循环替代系统循环（注入拖拽 10×10 实测通过）
 - **Chromium 最小窗口钳制**：无边框窗口的最小尺寸不是 `minWidth/minHeight` 说了算——Chromium 在 `WM_WINDOWPOSCHANGING` 处理器里把尺寸钳到含原生边框内边距的值（实测高 39px、宽 32px），`WM_GETMINMAXINFO` 的 ptMinTrackSize 也被同样钳制；Electron 配置（`thickFrame:false`、负值 setMinimumSize 等）全绕不开，必须原生 DLL 双拦 0x46 + 0x24
 - **koffi JS 回调子类化必崩**：在 Electron 主进程里用 koffi 注册 JS 回调当 WndProc，消息重入 V8 会 0xC0000005（access violation）崩溃，必须纯 C 子类化，JS 只负责加载和调用
