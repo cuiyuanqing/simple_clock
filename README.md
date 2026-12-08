@@ -6,9 +6,9 @@
 
 - **中国时间显示**：格式 `YYYY-MM-DD HH:mm:ss`，用 `Intl.DateTimeFormat` 固定 `Asia/Shanghai` 时区，系统时区再怎么变也不影响
 - **无边框窗口**（`frame: false`）：整个客户区即窗口，`-webkit-app-region: drag` 支持按住内部拖动
-- **边缘拖拽缩放**：窗口四边 + 四角可拖拽缩放（由 mintrack.dll 的 WM_NCHITTEST 实现 2px 精确热区：每边外沿 2 像素、四角 2×2，合计最多占 4px 宽/高，极小窗口中部仍是拖动区）
+- **边缘拖拽缩放**：窗口四边 + 四角可拖拽缩放（由 mintrack.dll 的 WM_NCHITTEST 实现 2px 精确热区：每边外沿 2 像素、四角 2×2，合计最多占 4px 宽/高，极小窗口中部仍是拖动区）。缩放由 DLL 自有模态循环驱动，可一路拖到 10×10（见「系统 SC_SIZE 循环地板」）
 - **任意比例铺满**：文字按窗口宽高两维独立拉伸（SVG `preserveAspectRatio="none"` + `textLength`），窗口多小/多扁都填满，允许字形变形
-- **最小尺寸 10×10**：代码级写死（`MIN_W/MIN_H = 10`），突破 Chromium 强加的 39px/32px 限制
+- **最小尺寸 10×10**：代码级写死（`MIN_W/MIN_H = 10`），鼠标拖拽与程序化设置均实测可达，突破系统 39px/48px 级地板
 - **单行 / 两行显示**：设置窗口可切换。单行 = 日期时间一行铺满；两行 = `HH:mm:ss` 一行、`YYYY-MM-DD` 一行（时间在上），每行独立铺满自己所在的半区
 - **背景颜色 / 字体颜色**：设置窗口两个颜色选择器，实时生效、实时保存，与透明度滑块叠加工作（透明靠滑块）
 - **内边距 2px 3px 2px 2px**（上右下左）：代码写死，防文字截断；铺满计算基于去掉边距后的内容区
@@ -29,15 +29,17 @@
 - **mintrack.dll 原理**（`native/mintrack.c`，纯 C，无 JS 回调）：
   - `SetWindowLongPtrW` 子类化主窗口 WndProc（最多 4 个窗口）
   - **WM_WINDOWPOSCHANGING (0x46)**：先记下调用方请求的 cx/cy，转发给原 proc 后把 cx/cy 还原（低于 10 时钳到 10），消除 Chromium 在此处强加的含边框内边距钳制（39px/32px）
-  - **WM_GETMINMAXINFO (0x24)**：转发后覆写 `ptMinTrackSize = (10,10)`，交互缩放也遵守 10px 地板
+  - **WM_GETMINMAXINFO (0x24)**：转发后覆写 `ptMinTrackSize = (10,10)`，程序化缩放遵守 10px 地板
   - **WM_NCHITTEST (0x84)**：窗口外沿 2px 内返回 `HTLEFT/HTRIGHT/HTTOP/HTBOTTOM` 及四角 HT 值（固定 2px 热区，右/下边外沿坐标差 1 用 `<=` 修正）；超出 2px 的 thickFrame 原生缩放带（HTLEFT~HTBOTTOMRIGHT）一律压回 HTCAPTION，保证 10px 高的极小窗口中部仍是拖动区
+  - **WM_SYSCOMMAND (0x112)**：thickframe 窗口的边缘/角拖拽按下时系统不经过 WM_NCLBUTTONDOWN，直接投递 `WM_SYSCOMMAND(SC_SIZE|WMSZ, lp=按下点)`。DLL 拦截它并运行**自有缩放模态循环**（GetCursorPos → 按被拖边计算新矩形 → SetWindowPos + PeekMessage 消息泵；左键抬起结束，ESC 取消并还原），彻底绕开系统 SC_SIZE 循环的最小 track 地板；`WM_NCLBUTTONDOWN(HTLEFT~HTBOTTOMRIGHT)` 仍作兜底同样拦截
   - 导出 `InstallMinTrackFix(HWND,int,int)` / `RemoveMinTrackFix(HWND)` / `IsInstalled(HWND)`；main.js 用 koffi 加载，开发版取 `native/mintrack.dll`，打包后取 `process.resourcesPath/mintrack.dll`（extraResources）
 
 ## 踩坑记录
 
+- **系统 SC_SIZE 模态循环的地板（39/128 根因）**：拖拽模态循环的最小尺寸来自窗口非客户区度量（SM_CXMINTRACK=136/SM_CYMINTRACK=39 等），`WM_GETMINMAXINFO` 的覆写在循环内根本无效——循环一旦到达地板就停步，不再发 WM_WINDOWPOSCHANGING；且 thickframe 窗口的边缘拖拽按下**不发 WM_NCLBUTTONDOWN**，系统直接投递 `WM_SYSCOMMAND(SC_SIZE|WMSZ, lp=按下点)`。另查明 Electron 的 `NativeWindowViews::CanResize() = resizable_ && thick_frame_`，`thickFrame:false` 会让 NC 按下退化成整体移动循环。最终解法：DLL 拦截 `SC_SIZE|WMSZ`，用纯 C 自有模态循环替代系统循环（注入拖拽 10×10 实测通过）
 - **Chromium 最小窗口钳制**：无边框窗口的最小尺寸不是 `minWidth/minHeight` 说了算——Chromium 在 `WM_WINDOWPOSCHANGING` 处理器里把尺寸钳到含原生边框内边距的值（实测高 39px、宽 32px），`WM_GETMINMAXINFO` 的 ptMinTrackSize 也被同样钳制；Electron 配置（`thickFrame:false`、负值 setMinimumSize 等）全绕不开，必须原生 DLL 双拦 0x46 + 0x24
 - **koffi JS 回调子类化必崩**：在 Electron 主进程里用 koffi 注册 JS 回调当 WndProc，消息重入 V8 会 0xC0000005（access violation）崩溃，必须纯 C 子类化，JS 只负责加载和调用
-- **thickFrame 的双刃剑**：`thickFrame:false` 时原生边缘 resize 热区消失，拖拽缩放失效；还原为 `true` 后热区回来但宽约 6~7px，10px 高的极小窗口整面被缩放带占满、高度拉不到 10px——最终方案 `thickFrame:true` + DLL 在 WM_NCHITTEST 里把超出 2px 热区的原生缩放 HT 压回 HTCAPTION（10×10 实测通过）
+- **thickFrame 的双刃剑**：`thickFrame:false` 时原生边缘 resize 热区消失，拖拽缩放失效；还原为 `true` 后热区回来但宽约 6~7px，10px 高的极小窗口整面被缩放带占满、高度拉不到 10px——最终方案 `thickFrame:true` + DLL 在 WM_NCHITTEST 里把超出 2px 热区的原生缩放 HT 压回 HTCAPTION + WM_SYSCOMMAND 自有缩放循环（10×10 实测通过）
 - **PowerShell 5.1 写 JSON 带 BOM**：`Set-Content -Encoding UTF8` 会写 BOM，必须 `[IO.File]::WriteAllText` + `UTF8Encoding($false)`；单引号字符串里 `\n` 是字面量
 - **行尾混用坑**：`fs.patch` 写出的文件是 LF，PowerShell 写出是 CRLF，混用会导致补丁搜索失败——改 main.js 统一用「JSON 补丁文件 + node 脚本先归一化行尾再校验唯一匹配」的方式
 - **koffi 3.4.1 API**：`lib.func` 函数名在前、参数必须数组；回调要用 `koffi.register(cb, koffi.pointer(proto))`；64 位整型参数以 number 传入；同名 proto 不能二次 `koffi.proto`
@@ -50,7 +52,7 @@
 
 - **mintrack.dll 必须随包携带**：package.json `build.extraResources` 已配置（落到 `resources/`），没有它便携版退回 39px 最小高度
 - **settings.json 位置**：开发版在 `electron/`，便携版在 exe 旁 `data/`；两者互不相通，属运行时状态（已 gitignore）
-- **交互式拖拽缩放的 10px 地板**：程序化 SetWindowPos 实测通过；鼠标拖拽到 10×10 的手感需要人工确认
+- **交互式拖拽缩放的 10px 地板**：已实测通过——注入拖拽右缘 10×150、左缘 10×150（右固定）、顶缘 400×10（下固定）、底缘 400×10、右下角 10×10，宽 128/高 39 的限制消除；程序化 SetWindowPos（设置窗口路径）亦通过
 - **改前端代码后**：先 `npm run build` 再 `npm start`，否则跑的是旧 dist
 - **重编 DLL 后**：先杀 electron 再编译，启动前确认 mintrack.dll 已生成
 
@@ -76,5 +78,6 @@ npm run dist
 - `3b4fa0d` 初始版本
 - `e8c8cf4` 最小尺寸突破：native DLL + main.js koffi 集成
 - `21b0512` 两行显示开关、背景/字体颜色、2px 内边距
+- `e49728c` 2px 热区精确化 + skipTaskbar 探针确认 + README 同步
 
 > 约定：代码、设计或需求每次更改都同步更新本 README 并 git 提交，保持文档与实际状态一致。
