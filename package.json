@@ -9,7 +9,7 @@
     "dev": "vite",
     "build": "vite build",
     "start": "electron .",
-    "dist": "electron-builder --win"
+    "dist": "vite build && electron-builder --win"
   },
   "dependencies": {
     "koffi": "^3.4.1",
