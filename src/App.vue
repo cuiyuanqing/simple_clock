@@ -81,7 +81,7 @@ body {
   width: 100%;
   height: 100%;
   box-sizing: border-box;
-  padding: 2px;   /* 内部固定边距 2px */
+  padding: 2px 3px 2px 2px;   /* 内边距：上2 右3 下2 左2，防文字截断 */
   display: flex;
   flex-direction: column;
   background: #101418;

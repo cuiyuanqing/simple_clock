@@ -1,0 +1,80 @@
+# 中国时间（simple_clock）
+
+一个 Windows 桌面时钟：始终显示**中国标准时间**（Asia/Shanghai），不受本机系统时区影响（本机为 America/Los_Angeles）。无边框、置顶、可任意缩放铺满、托盘常驻、可打包成单文件便携版 exe。
+
+## 功能清单
+
+- **中国时间显示**：格式 `YYYY-MM-DD HH:mm:ss`，用 `Intl.DateTimeFormat` 固定 `Asia/Shanghai` 时区，系统时区再怎么变也不影响
+- **无边框窗口**（`frame: false`）：整个客户区即窗口，`-webkit-app-region: drag` 支持按住内部拖动
+- **边缘拖拽缩放**：窗口四边 + 四角可拖拽缩放（由 mintrack.dll 的 WM_NCHITTEST 实现 2px 精确热区：每边外沿 2 像素、四角 2×2，合计最多占 4px 宽/高，极小窗口中部仍是拖动区）
+- **任意比例铺满**：文字按窗口宽高两维独立拉伸（SVG `preserveAspectRatio="none"` + `textLength`），窗口多小/多扁都填满，允许字形变形
+- **最小尺寸 10×10**：代码级写死（`MIN_W/MIN_H = 10`），突破 Chromium 强加的 39px/32px 限制
+- **单行 / 两行显示**：设置窗口可切换。单行 = 日期时间一行铺满；两行 = `HH:mm:ss` 一行、`YYYY-MM-DD` 一行（时间在上），每行独立铺满自己所在的半区
+- **背景颜色 / 字体颜色**：设置窗口两个颜色选择器，实时生效、实时保存，与透明度滑块叠加工作（透明靠滑块）
+- **内边距 2px 3px 2px 2px**（上右下左）：代码写死，防文字截断；铺满计算基于去掉边距后的内容区
+- **窗口置顶**：默认开启，托盘菜单可切换
+- **托盘菜单**：设置 / 窗口置顶（勾选）/ 开机启动（勾选）/ 重置位置 / 退出；关闭窗口 = 隐藏到托盘
+- **尺寸与位置记忆**：拖到哪、调多大，防抖 300ms 写入 settings.json，下次启动恢复
+- **开机启动**：`app.setLoginItemSettings({ openAtLogin })`，托盘复选框控制
+- **透明度滑块**：设置窗口可调窗口透明度（0~1）
+- **无黑窗口启动**：`启动时钟.cmd` 调起后自动关闭（`start /B` 直接拉起 electron.exe）；`启动时钟.vbs` 完全无窗口
+- **单实例锁**：重复启动只会唤起已有窗口
+
+## 技术设计
+
+- **技术栈**：Electron 38 + Vue 3 + Vite 7，主进程 `electron/main.js`，渲染层 `src/App.vue`，预加载 `electron/preload.js`，设置页 `electron/settings.html`（独立 BrowserWindow）
+- **文字铺满**：每行一个 `<svg class="fill" viewBox="0 0 2000 300" preserveAspectRatio="none">`，内嵌 `<text textLength="2000" lengthAdjust="spacingAndGlyphs">`。单行时 svg `flex: 1 1 0` 占满整个内容区；两行时两个 svg 各占一半。宽、高两维独立拉伸，任意比例铺满
+- **配置持久化**：`electron/settings.json`（开发版）/ exe 旁 `data/settings.json`（便携版，经 `PORTABLE_EXECUTABLE_DIR` 重定向）。字段：`width/height/x/y/opacity/alwaysOnTop/wrap/bgColor/fColor`。颜色校验 `/^#[0-9a-fA-F]{3,8}$/`，move/resize 防抖 300ms 保存
+- **IPC**：`settings:get / set-size / set-opacity / set-display / clock:set-always-on-top / app:quit`；`set-display` 修改后向渲染层广播 `display:changed`，主界面免重启实时切换
+- **mintrack.dll 原理**（`native/mintrack.c`，纯 C，无 JS 回调）：
+  - `SetWindowLongPtrW` 子类化主窗口 WndProc（最多 4 个窗口）
+  - **WM_WINDOWPOSCHANGING (0x46)**：先记下调用方请求的 cx/cy，转发给原 proc 后把 cx/cy 还原（低于 10 时钳到 10），消除 Chromium 在此处强加的含边框内边距钳制（39px/32px）
+  - **WM_GETMINMAXINFO (0x24)**：转发后覆写 `ptMinTrackSize = (10,10)`，交互缩放也遵守 10px 地板
+  - **WM_NCHITTEST (0x84)**：窗口外沿 2px 内返回 `HTLEFT/HTRIGHT/HTTOP/HTBOTTOM` 及四角 HT 值（固定 2px 热区，右/下边外沿坐标差 1 用 `<=` 修正）；超出 2px 的 thickFrame 原生缩放带（HTLEFT~HTBOTTOMRIGHT）一律压回 HTCAPTION，保证 10px 高的极小窗口中部仍是拖动区
+  - 导出 `InstallMinTrackFix(HWND,int,int)` / `RemoveMinTrackFix(HWND)` / `IsInstalled(HWND)`；main.js 用 koffi 加载，开发版取 `native/mintrack.dll`，打包后取 `process.resourcesPath/mintrack.dll`（extraResources）
+
+## 踩坑记录
+
+- **Chromium 最小窗口钳制**：无边框窗口的最小尺寸不是 `minWidth/minHeight` 说了算——Chromium 在 `WM_WINDOWPOSCHANGING` 处理器里把尺寸钳到含原生边框内边距的值（实测高 39px、宽 32px），`WM_GETMINMAXINFO` 的 ptMinTrackSize 也被同样钳制；Electron 配置（`thickFrame:false`、负值 setMinimumSize 等）全绕不开，必须原生 DLL 双拦 0x46 + 0x24
+- **koffi JS 回调子类化必崩**：在 Electron 主进程里用 koffi 注册 JS 回调当 WndProc，消息重入 V8 会 0xC0000005（access violation）崩溃，必须纯 C 子类化，JS 只负责加载和调用
+- **thickFrame 的双刃剑**：`thickFrame:false` 时原生边缘 resize 热区消失，拖拽缩放失效；还原为 `true` 后热区回来但宽约 6~7px，10px 高的极小窗口整面被缩放带占满、高度拉不到 10px——最终方案 `thickFrame:true` + DLL 在 WM_NCHITTEST 里把超出 2px 热区的原生缩放 HT 压回 HTCAPTION（10×10 实测通过）
+- **PowerShell 5.1 写 JSON 带 BOM**：`Set-Content -Encoding UTF8` 会写 BOM，必须 `[IO.File]::WriteAllText` + `UTF8Encoding($false)`；单引号字符串里 `\n` 是字面量
+- **行尾混用坑**：`fs.patch` 写出的文件是 LF，PowerShell 写出是 CRLF，混用会导致补丁搜索失败——改 main.js 统一用「JSON 补丁文件 + node 脚本先归一化行尾再校验唯一匹配」的方式
+- **koffi 3.4.1 API**：`lib.func` 函数名在前、参数必须数组；回调要用 `koffi.register(cb, koffi.pointer(proto))`；64 位整型参数以 number 传入；同名 proto 不能二次 `koffi.proto`
+- **打包下载卡死**：electron-builder 从 GitHub 下组件会卡死，需设 `ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`；cmd 里 `set VAR=值 &&` 的尾随空格会污染 URL，必须 `set VAR=值&&`
+- **启动黑窗口**：`npm start` 挂在 cmd 里会一直占着黑窗口（npm 阻塞等 electron），直接 `start /B` 拉起 `node_modules\electron\dist\electron.exe` 让 cmd 立即退出即可；完全无窗口用 VBS `WScript.Shell.Run(..., 0, False)`
+- **编译工具**：本机没有 MSVC/MinGW，用 zig 0.13.0 便携版替代（`D:\tools\zig\zig.exe`）：`zig cc -shared -target x86_64-windows-gnu -O2 -o mintrack.dll mintrack.c`（重编前先杀 electron，否则 DLL 被锁）
+- **Today 自动化实测手段**：设备侧 `script.shell` 单次约 41 秒超时，长任务用 `Invoke-CimMethod Win32_Process Create` 分离启动 + 轮询；DOM 级验证用 `--remote-debugging-port=9222` + CDP `Runtime.evaluate`
+
+## 注意事项
+
+- **mintrack.dll 必须随包携带**：package.json `build.extraResources` 已配置（落到 `resources/`），没有它便携版退回 39px 最小高度
+- **settings.json 位置**：开发版在 `electron/`，便携版在 exe 旁 `data/`；两者互不相通，属运行时状态（已 gitignore）
+- **交互式拖拽缩放的 10px 地板**：程序化 SetWindowPos 实测通过；鼠标拖拽到 10×10 的手感需要人工确认
+- **改前端代码后**：先 `npm run build` 再 `npm start`，否则跑的是旧 dist
+- **重编 DLL 后**：先杀 electron 再编译，启动前确认 mintrack.dll 已生成
+
+## 常用命令
+
+```bat
+:: 开发运行（或双击 启动时钟.cmd / 启动时钟.vbs）
+npm start
+
+:: 改了 src/ 或 electron/ 前端相关后重建前端
+npm run build
+
+:: 重编原生 DLL（先关闭时钟）
+cd native && D:\tools\zig\zig.exe cc -shared -target x86_64-windows-gnu -O2 -o mintrack.dll mintrack.c
+
+:: 打包便携版 exe（产物 release\中国时间-便携版.exe）
+set ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/
+npm run dist
+```
+
+## Git 提交历史（部分）
+
+- `3b4fa0d` 初始版本
+- `e8c8cf4` 最小尺寸突破：native DLL + main.js koffi 集成
+- `21b0512` 两行显示开关、背景/字体颜色、2px 内边距
+
+> 约定：代码、设计或需求每次更改都同步更新本 README 并 git 提交，保持文档与实际状态一致。

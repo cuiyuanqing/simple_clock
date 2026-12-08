@@ -6,3 +6,6 @@ electron/settings.json
 electron/debug-min.log
 *.lib
 *.pdb
+native/ht-debug.log
+native/zig-build.log
+settings-backup.json

@@ -1,5 +1,5 @@
 // mintrack.c — 原生 WndProc 子类化：突破 Chromium 对无边框窗口强加的最小尺寸，
-// 并为 thickFrame:false 的无边框窗口自行实现边缘拖拽缩放热区（WM_NCHITTEST）。
+// 并为无边框窗口实现 2px 边缘拖拽缩放热区（WM_NCHITTEST）。
 #include <windows.h>
 #include <stdio.h>
 
@@ -25,17 +25,15 @@ static LRESULT MinTrackHitTest(HWND hwnd, LPARAM lp, LRESULT fallback) {
   pt.x = (short)(lp & 0xFFFF);
   pt.y = (short)((lp >> 16) & 0xFFFF);
   RECT rc;
-  if (!GetWindowRect(hwnd, &rc)) return fallback;
-  if (pt.x < rc.left || pt.x > rc.right || pt.y < rc.top || pt.y > rc.bottom) return fallback;
+  if (!GetWindowRect(hwnd, &rc)) return -1; /* 未命中热区 */
+  if (pt.x < rc.left || pt.x > rc.right || pt.y < rc.top || pt.y > rc.bottom) return -1; /* 未命中热区 */
   int w = rc.right - rc.left;
   int h = rc.bottom - rc.top;
-  int band = (w < h ? w : h) / 4;
-  if (band > 6) band = 6;
-  if (band < 2) band = 2;
+  int band = 2; /* 固定 2px 热区（每边 2px，四角合计最多占 4px）*/
   int left = (pt.x - rc.left) < band;
-  int right = (rc.right - pt.x) < band;
+  int right = (rc.right - pt.x) <= band; /* 右/下边外沿坐标差 1，<= 才是精确 2px */
   int top = (pt.y - rc.top) < band;
-  int bottom = (rc.bottom - pt.y) < band;
+  int bottom = (rc.bottom - pt.y) <= band;
   if (left && top) return HTTOPLEFT;
   if (right && top) return HTTOPRIGHT;
   if (left && bottom) return HTBOTTOMLEFT;
@@ -44,7 +42,7 @@ static LRESULT MinTrackHitTest(HWND hwnd, LPARAM lp, LRESULT fallback) {
   if (right) return HTRIGHT;
   if (top) return HTTOP;
   if (bottom) return HTBOTTOM;
-  return fallback;
+  return -1; /* 未命中热区 */
 }
 
 static LRESULT CALLBACK MinTrackWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -66,6 +64,7 @@ static LRESULT CALLBACK MinTrackWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
   if (msg == WM_NCHITTEST && idx >= 0) {
     LRESULT r = CallWindowProcW(orig, hwnd, msg, wp, lp);
     LRESULT res = MinTrackHitTest(hwnd, lp, r);
+    if (res < 0) res = (r >= HTLEFT && r <= HTBOTTOMRIGHT) ? HTCAPTION : r; /* 超出 2px 热区：压掉原生缩放带，其余保持原值 */
     dbg("ht lp=%llx orig=%lld res=%lld\n", (unsigned long long)lp, (long long)r, (long long)res);
     return res;
   }
