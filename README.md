@@ -47,6 +47,7 @@
 - **koffi 3.4.1 API**：`lib.func` 函数名在前、参数必须数组；回调要用 `koffi.register(cb, koffi.pointer(proto))`；64 位整型参数以 number 传入；同名 proto 不能二次 `koffi.proto`
 - **打包下载卡死**：electron-builder 从 GitHub 下组件会卡死，需设 `ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`；cmd 里 `set VAR=值 &&` 的尾随空格会污染 URL，必须 `set VAR=值&&`
 - **启动黑窗口**：`npm start` 挂在 cmd 里会一直占着黑窗口（npm 阻塞等 electron），直接 `start /B` 拉起 `node_modules\electron\dist\electron.exe` 让 cmd 立即退出即可；完全无窗口用 VBS `WScript.Shell.Run(..., 0, False)`
+- **打包后白屏（asar 里没有 dist）**：`dist` 在 `.gitignore` 里，换机器/新克隆时不存在，而旧的 `dist` 脚本只有 `electron-builder --win`，`files: ["dist/**/*"]` 对缺失目录又不报错，于是打出一个没有前端的包：`main.js` 的 `win.loadFile(.../dist/index.html)` 指向不存在的文件，Chromium 落地成空文档，窗口纯白。表现是 dev 正常、`electron .` 正常（读项目根 dist），只有便携版白屏。解法：`"dist": "vite build && electron-builder --win"`；排查手法：用 `@electron/asar` 的 `listPackage` 直接列 `resources/app.asar`，看里面有没有 `\dist`，再对启动后的窗口挂 CDP 看 `outerHTML` 是否为空壳
 - **编译工具**：本机没有 MSVC/MinGW，用 zig 0.13.0 便携版替代（`D:\tools\zig\zig.exe`）：`zig cc -shared -target x86_64-windows-gnu -O2 -o mintrack.dll mintrack.c`（重编前先杀 electron，否则 DLL 被锁）
 - **Today 自动化实测手段**：设备侧 `script.shell` 单次约 41 秒超时，长任务用 `Invoke-CimMethod Win32_Process Create` 分离启动 + 轮询；DOM 级验证用 `--remote-debugging-port=9222` + CDP `Runtime.evaluate`
 
@@ -70,7 +71,7 @@ npm run build
 :: 重编原生 DLL（先关闭时钟）
 cd native && D:\tools\zig\zig.exe cc -shared -target x86_64-windows-gnu -O2 -o mintrack.dll mintrack.c
 
-:: 打包便携版 exe（产物 release\中国时间-便携版.exe）
+:: 一键打包便携版 exe（脚本内部先 vite build 再 electron-builder，产物 release\中国时间-便携版.exe）
 set ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/
 npm run dist
 ```
@@ -82,5 +83,6 @@ npm run dist
 - `21b0512` 两行显示开关、背景/字体颜色、2px 内边距
 - `e49728c` 2px 热区精确化 + skipTaskbar 探针确认 + README 同步
 - `3d7f7d3` 交互式拖拽缩放破地板：DLL 拦截 SC_SIZE|WMSZ 自有模态循环，拖拽可达 10×10（宽128/高39 限制消除）
+- `ff3b9a7` 便携版白屏修复：`dist` 脚本改为 `vite build && electron-builder --win`
 
 > 约定：代码、设计或需求每次更改都同步更新本 README 并 git 提交，保持文档与实际状态一致。
