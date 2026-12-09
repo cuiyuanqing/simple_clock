@@ -15,7 +15,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm ci
-      - run: npm run dist -- --publish always
+      - name: npm ci
+        run: npm ci
+      - name: Build & publish
+        run: npm run dist -- --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dump npm error log into job summary
+        if: failure()
+        shell: pwsh
+        run: |
+          $logs = Get-ChildItem "$env:LOCALAPPDATA\npm-cache\_logs" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 2
+          foreach ($l in $logs) {
+            Add-Content $env:GITHUB_STEP_SUMMARY "### npm log $($l.Name)"
+            Get-Content $l.FullName -Tail 100 | Add-Content $env:GITHUB_STEP_SUMMARY
+          }
+          Add-Content $env:GITHUB_STEP_SUMMARY "### node/npm"
+          node -v | Add-Content $env:GITHUB_STEP_SUMMARY
+          npm -v | Add-Content $env:GITHUB_STEP_SUMMARY
