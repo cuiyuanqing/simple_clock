@@ -16,28 +16,29 @@ jobs:
         with:
           node-version: 24
       - name: npm ci
-        run: npm ci
-      - name: Build & publish
-        run: npm run dist -- --publish always
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Dump npm error log
-        if: failure()
         shell: pwsh
         run: |
-          $cache = (& npm config get cache).Trim()
-          $logDir = Join-Path $cache '_logs'
-          $logs = Get-ChildItem $logDir -Filter *.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 2
-          $out = "## npm debug log dump (cache: $cache)"
-          foreach ($l in $logs) {
-            $out += "### $($l.Name)"
-            $out += ((Get-Content $l.FullName -Tail 150) -join "`n")
+          npm ci 2>&1 | Tee-Object -FilePath npm-ci.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build & publish
+        shell: pwsh
+        run: |
+          npm run dist -- --publish always 2>&1 | Tee-Object -FilePath dist-publish.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dump failure logs
+        if: failure()
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          foreach ($f in @('npm-ci.log', 'dist-publish.log')) {
+            if (-not (Test-Path $f)) { continue }
+            "### $f" | Add-Content $env:GITHUB_STEP_SUMMARY
+            $lines = Get-Content $f
+            $lines | Select-Object -Last 200 | Add-Content $env:GITHUB_STEP_SUMMARY
+            $lines | Where-Object { $_ -match 'error|ERR!|EUSAGE|EPERM|ENOENT|failed' } |
+              Select-Object -Last 30 |
+              ForEach-Object { "::error::" + $_.Replace('%', '%25') }
           }
-          $out += "### versions node=$(node -v) npm=$(npm -v)"
-          $out | Add-Content $env:GITHUB_STEP_SUMMARY
-          $out | Out-File -FilePath ci-npm-debug.log -Encoding utf8
-          git config user.name "ci-debug-bot"
-          git config user.email "noreply@github.com"
-          git add ci-npm-debug.log
-          git commit -m "ci debug log: npm ci failure"
-          git push -f origin HEAD:debug-logs
+          "node=$(node -v) npm=$(npm -v)" | Add-Content $env:GITHUB_STEP_SUMMARY

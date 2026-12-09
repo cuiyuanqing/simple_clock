@@ -1,6 +1,6 @@
 {
   "name": "simple-clock",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "private": true,
   "description": "中国时间桌面时钟 (Electron + Vue 3)",
   "author": "Jeff",
