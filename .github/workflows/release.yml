@@ -31,7 +31,7 @@ jobs:
           $out = "## npm debug log dump (cache: $cache)"
           foreach ($l in $logs) {
             $out += "### $($l.Name)"
-            $out += (Get-Content $l.FullName -Raw -Tail 150)
+            $out += ((Get-Content $l.FullName -Tail 150) -join "`n")
           }
           $out += "### versions node=$(node -v) npm=$(npm -v)"
           $out | Add-Content $env:GITHUB_STEP_SUMMARY
