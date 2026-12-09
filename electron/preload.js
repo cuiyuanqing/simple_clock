@@ -7,5 +7,9 @@ contextBridge.exposeInMainWorld('clock', {
   setDisplay: (patch) => ipcRenderer.invoke('settings:set-display', patch),
   onDisplayChanged: (cb) => ipcRenderer.on('display:changed', (e, s) => cb(s)),
   setAlwaysOnTop: (flag) => ipcRenderer.invoke('clock:set-always-on-top', flag),
-  quit: () => ipcRenderer.invoke('app:quit')
+  quit: () => ipcRenderer.invoke('app:quit'),
+  getAbout: () => ipcRenderer.invoke('about:get'),
+  onUpdateStatus: (cb) => ipcRenderer.on('update:status', (e, s) => cb(s)),
+  openRepo: () => ipcRenderer.invoke('about:open-repo'),
+  installUpdate: () => ipcRenderer.invoke('about:install')
 })

@@ -1,6 +1,6 @@
 # 中国时间（simple_clock）
 
-一个 Windows 桌面时钟：始终显示**中国标准时间**（Asia/Shanghai），不受本机系统时区影响（本机为 America/Los_Angeles）。无边框、置顶、可任意缩放铺满、托盘常驻、可打包成单文件便携版 exe。
+一个 Windows 桌面时钟：始终显示**中国标准时间**（Asia/Shanghai），不受本机系统时区影响（本机为 America/Los_Angeles）。无边框、置顶、可任意缩放铺满、托盘常驻、可打包成单文件便携版 exe 与 NSIS 安装版。
 
 ## 功能清单
 
@@ -13,12 +13,16 @@
 - **背景颜色 / 字体颜色**：设置窗口两个颜色选择器，实时生效、实时保存，与透明度滑块叠加工作（透明靠滑块）
 - **内边距 2px 3px 2px 2px**（上右下左）：代码写死，防文字截断；铺满计算基于去掉边距后的内容区
 - **窗口置顶**：默认开启，托盘菜单可切换
-- **托盘菜单**：设置 / 窗口置顶（勾选）/ 开机启动（勾选）/ 重置位置 / 退出；关闭窗口 = 隐藏到托盘
+- **托盘菜单**：设置 / 窗口置顶（勾选）/ 开机启动（勾选）/ 重置位置 / 关于我们 / 退出；关闭窗口 = 隐藏到托盘
 - **尺寸与位置记忆**：拖到哪、调多大，防抖 300ms 写入 settings.json，下次启动恢复
 - **开机启动**：`app.setLoginItemSettings({ openAtLogin })`，托盘复选框控制
 - **透明度滑块**：设置窗口可调窗口透明度（0~1）
 - **无黑窗口启动**：`启动时钟.cmd` 调起后自动关闭（`start /B` 直接拉起 electron.exe）；`启动时钟.vbs` 完全无窗口
 - **单实例锁**：重复启动只会唤起已有窗口
+- **安装版（NSIS）**：一键静默安装到 `%LOCALAPPDATA%\Programs\simple-clock`（per-user，无需管理员），带桌面/开始菜单快捷方式与卸载器
+- **配置合并保留**：启动读取 settings.json 时逐键校验并入 DEFAULTS——旧配置值优先、缺失键自动补默认、非法值回退默认；升级 / 覆盖安装 / 卸载重装都不丢配置
+- **关于我们**：托盘菜单弹出独立关于窗口，含应用名、版本号（读 package.json）、作者、GitHub 仓库地址（点击打开）
+- **自动升级检测**：安装版启动时 + 每 10 分钟查 GitHub Releases（electron-updater + github provider），发现新版本自动下载，下载完成在关于窗口一键安装；便携版 / 开发模式自动禁用
 
 ## 技术设计
 
@@ -26,6 +30,9 @@
 - **文字铺满**：每行一个 `<svg class="fill" viewBox="0 0 2000 300" preserveAspectRatio="none">`，内嵌 `<text textLength="2000" lengthAdjust="spacingAndGlyphs">`。单行时 svg `flex: 1 1 0` 占满整个内容区；两行时两个 svg 各占一半。宽、高两维独立拉伸，任意比例铺满
 - **配置持久化**：`electron/settings.json`（开发版）/ exe 旁 `data/settings.json`（便携版，经 `PORTABLE_EXECUTABLE_DIR` 重定向）。字段：`width/height/x/y/opacity/alwaysOnTop/wrap/bgColor/fColor`。颜色校验 `/^#[0-9a-fA-F]{3,8}$/`，move/resize 防抖 300ms 保存
 - **IPC**：`settings:get / set-size / set-opacity / set-display / clock:set-always-on-top / app:quit`；`set-display` 修改后向渲染层广播 `display:changed`，主界面免重启实时切换
+- **安装版配置持久化与合并**：安装版配置固定在安装目录（`path.dirname(app.getPath('exe'))\settings.json`），便携版 exe 旁 `data/`，开发版 `electron/`。`loadSettings()` 逐键做类型/范围校验：非法值回退 DEFAULTS、缺失键补默认、旧值优先。**关键坑**：electron-builder 的 NSIS oneClick 覆盖安装/升级会先清空安装目录（连带删掉运行时生成的 settings.json），已用 `build/installer.nsh` 钩子解决——`customInit`（装前）把 `$INSTDIR\settings.json` 备份到 `$TEMP`，`customInstall`（装后）还原，覆盖安装后配置原样保留（实测）
+- **升级检测（electron-updater）**：`build.publish = { provider: "github", owner: "cuiyuanqing", repo: "simple_clock", releaseType: "release" }`；`electron/updater.js` 封装：启动 `checkForUpdates()` + 每 10 分钟定时，`autoDownload = true`，状态机 `checking/available/downloading/downloaded/latest/error` 经 IPC `update:status` 推给关于窗口，`update-downloaded` 后显示「立即安装」按钮 → `quitAndInstall()`（NSIS 静默覆盖装）；错误静默、下个周期自动重试；仅 `app.isPackaged && !PORTABLE_EXECUTABLE_DIR`（安装版）启用（`UPDATER_ENABLED`）
+- **发布流水线（GitHub Actions）**：`.github/workflows/release.yml`，推送 `v*` tag 触发：windows-latest 上 `npm ci && npm run dist -- --publish always`，用内置 `GITHUB_TOKEN` 自动创建 Release 并上传安装版/便携版 exe + `latest.yml`（升级检测元数据）——打 tag 即发布，无需手工上传
 - **遮挡节流禁用**：`app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')`（关闭 Chromium 的 Windows 原生遮挡检测）+ 主窗口 `webPreferences.backgroundThrottling: false`——否则窗口被任务栏或其他窗口完全遮挡时会被标记为 occluded 并冻结渲染，时间不再走秒；两处关闭后时钟在任何遮挡状态下都每秒更新（透明任务栏下使用必需）
 - **mintrack.dll 原理**（`native/mintrack.c`，纯 C，无 JS 回调）：
   - `SetWindowLongPtrW` 子类化主窗口 WndProc（最多 4 个窗口）
@@ -50,11 +57,14 @@
 - **打包后白屏（asar 里没有 dist）**：`dist` 在 `.gitignore` 里，换机器/新克隆时不存在，而旧的 `dist` 脚本只有 `electron-builder --win`，`files: ["dist/**/*"]` 对缺失目录又不报错，于是打出一个没有前端的包：`main.js` 的 `win.loadFile(.../dist/index.html)` 指向不存在的文件，Chromium 落地成空文档，窗口纯白。表现是 dev 正常、`electron .` 正常（读项目根 dist），只有便携版白屏。解法：`"dist": "vite build && electron-builder --win"`；排查手法：用 `@electron/asar` 的 `listPackage` 直接列 `resources/app.asar`，看里面有没有 `\dist`，再对启动后的窗口挂 CDP 看 `outerHTML` 是否为空壳
 - **编译工具**：本机没有 MSVC/MinGW，用 zig 0.13.0 便携版替代（`D:\tools\zig\zig.exe`）：`zig cc -shared -target x86_64-windows-gnu -O2 -o mintrack.dll mintrack.c`（重编前先杀 electron，否则 DLL 被锁）
 - **Today 自动化实测手段**：设备侧 `script.shell` 单次约 41 秒超时，长任务用 `Invoke-CimMethod Win32_Process Create` 分离启动 + 轮询；DOM 级验证用 `--remote-debugging-port=9222` + CDP `Runtime.evaluate`
+- **为什么是 NSIS 不是 MSI**：electron-builder 的 MSI 目标强制 perMachine（装 Program Files），运行时把配置写进安装目录需要管理员权限，与「配置放安装目录、每次拖动都存盘」硬冲突；NSIS per-user 装到 `%LOCALAPPDATA%\Programs`，目录用户可写，卸载器只删安装日志里记录的文件，运行时生成的 settings.json 天然幸存（再叠加 installer.nsh 备份还原，兜住覆盖安装清目录的行为）
+- **覆盖安装会删配置**：electron-builder NSIS oneClick 覆盖安装/升级时先清空安装目录再复制新文件，运行时生成的 settings.json 会被一并删掉——installer.nsh 的 `customInit`/`customInstall` 备份/还原钩子解决（实测：自定义配置 → 覆盖安装 → 配置原样保留）
+- **打包时输出文件被锁**：便携版 exe 正在运行（Windows 会锁运行中的 exe）会让 electron-builder 卡在 `output file is locked for writing => waiting for unlock...`，打包前先退出正在运行的时钟
 
 ## 注意事项
 
 - **mintrack.dll 必须随包携带**：package.json `build.extraResources` 已配置（落到 `resources/`），没有它便携版退回 39px 最小高度
-- **settings.json 位置**：开发版在 `electron/`，便携版在 exe 旁 `data/`；两者互不相通，属运行时状态（已 gitignore）
+- **settings.json 位置**：开发版在 `electron/`，便携版在 exe 旁 `data/`，安装版在安装目录（`%LOCALAPPDATA%\Programs\simple-clock\settings.json`）；三者互不相通，属运行时状态（已 gitignore）
 - **交互式拖拽缩放的 10px 地板**：已实测通过——注入拖拽右缘 10×150、左缘 10×150（右固定）、顶缘 400×10（下固定）、底缘 400×10、右下角 10×10，宽 128/高 39 的限制消除；程序化 SetWindowPos（设置窗口路径）亦通过
 - **改前端代码后**：先 `npm run build` 再 `npm start`，否则跑的是旧 dist
 - **重编 DLL 后**：先杀 electron 再编译，启动前确认 mintrack.dll 已生成
@@ -71,9 +81,13 @@ npm run build
 :: 重编原生 DLL（先关闭时钟）
 cd native && D:\tools\zig\zig.exe cc -shared -target x86_64-windows-gnu -O2 -o mintrack.dll mintrack.c
 
-:: 一键打包便携版 exe（脚本内部先 vite build 再 electron-builder，产物 release\中国时间-便携版.exe）
+:: 一键打包便携版 + NSIS 安装版（脚本内部先 vite build 再 electron-builder，产物 release\中国时间-便携版.exe 与 中国时间-安装版.exe）
 set ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/
 npm run dist
+
+:: 发版（打 tag 推上去即触发 GitHub Actions 自动构建并发布 Release，安装版会收到升级提示）
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 ## Git 提交历史（部分）

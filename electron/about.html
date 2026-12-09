@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #101418; color: #e8eef4;
+    font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    user-select: none;
+  }
+  .card { width: 340px; text-align: center; }
+  .app { font-size: 26px; font-weight: 600; letter-spacing: 2px; }
+  .ver { margin: 4px 0 18px; font-size: 13px; color: #8fa3b8; }
+  .row { margin: 6px 0; font-size: 14px; color: #c6d3e0; }
+  .row .v { color: #e8eef4; }
+  .repo {
+    margin: 10px 0 16px; font-size: 13px; color: #4da3ff;
+    cursor: pointer; word-break: break-all; text-decoration: underline;
+  }
+  .status { font-size: 13px; color: #8fa3b8; min-height: 34px; margin: 6px 0; }
+  .status.ready { color: #59d98c; }
+  button {
+    display: none; margin: 4px auto 0; padding: 8px 22px;
+    font-size: 14px; color: #101418; background: #59d98c;
+    border: none; border-radius: 6px; cursor: pointer;
+  }
+  button.show { display: inline-block; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="app" id="name">中国时间</div>
+    <div class="ver" id="ver"></div>
+    <div class="row">作者：<span class="v" id="author"></span></div>
+    <div class="repo" id="repo" title="打开 GitHub 仓库"></div>
+    <div class="status" id="status"></div>
+    <button id="install">立即安装新版本</button>
+  </div>
+<script>
+  const api = window.clock
+  function render(d) {
+    document.getElementById('ver').textContent = 'v' + d.version
+    document.getElementById('author').textContent = d.author
+    document.getElementById('repo').textContent = d.repo
+    const s = d.update || {}
+    const st = document.getElementById('status')
+    const btn = document.getElementById('install')
+    let text
+    if (!d.updaterEnabled) {
+      text = '当前为便携版 / 开发模式，升级检测不可用'
+    } else {
+      switch (s.phase) {
+        case 'checking': text = '正在检查更新…'; break
+        case 'latest': text = '已是最新版本（GitHub 最新 v' + s.version + '）'; break
+        case 'available': text = '发现新版本 v' + s.version + '，正在自动下载…'; break
+        case 'downloading': text = '正在下载 v' + s.version + '… ' + s.percent + '%'; break
+        case 'downloaded': text = '新版本 v' + s.version + ' 已下载完成，可立即安装'; break
+        case 'error': text = '检查更新失败，稍后会自动重试'; break
+        default: text = '准备检查更新…'
+      }
+    }
+    st.textContent = text
+    st.classList.toggle('ready', s.phase === 'downloaded')
+    btn.classList.toggle('show', d.updaterEnabled && s.phase === 'downloaded')
+    window.__ABOUT__ = d
+  }
+  api.getAbout().then(render)
+  api.onUpdateStatus(() => api.getAbout().then(render))
+  document.getElementById('install').addEventListener('click', () => api.installUpdate())
+  document.getElementById('repo').addEventListener('click', () => api.openRepo())
+</script>
+</body>
+</html>

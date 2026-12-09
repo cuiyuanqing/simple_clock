@@ -1,19 +1,28 @@
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage } = require('electron')
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, shell } = require('electron')
 const path = require('path')
 const fs = require('fs')
+const updater = require('./updater')
 // Disable Chromium's native window occlusion tracker on Windows: when the clock is
 // fully covered (e.g. behind the taskbar) Chromium would mark it occluded/hidden and
 // freeze rendering, so the time stops updating. Needed for the translucent-taskbar use case.
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 
-// 便携版 exe：配置放在 exe 旁边的 data 目录，跟着 exe 走
-if (app.isPackaged && process.env.PORTABLE_EXECUTABLE_DIR) {
-  app.setPath('userData', path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'data'))
+// 便携版 exe：配置放在 exe 旁边的 data 目录（可跟着 exe 走）；
+// 安装版（NSIS 装到 %LOCALAPPDATA%\Programs，目录用户可写）：配置固定放在程序安装目录，
+// 卸载器只删它装过的文件，运行时生成的 settings.json 在卸载/升级/覆盖安装时都会保留
+let CONFIG_DIR
+if (app.isPackaged) {
+  CONFIG_DIR = process.env.PORTABLE_EXECUTABLE_DIR
+    ? path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'data')
+    : path.dirname(app.getPath('exe'))
+  app.setPath('userData', CONFIG_DIR)
+} else {
+  CONFIG_DIR = __dirname
 }
 
-const SETTINGS_FILE = app.isPackaged
-  ? path.join(app.getPath('userData'), 'settings.json')
-  : path.join(__dirname, 'settings.json')
+const SETTINGS_FILE = path.join(CONFIG_DIR, 'settings.json')
+// 升级检测只在安装版（非便携）启用：便携版无法原地覆盖升级
+const UPDATER_ENABLED = app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR
 
 const DEFAULTS = { width: 560, height: 190, opacity: 1, alwaysOnTop: true, wrap: false, bgColor: '#101418', fColor: '#e8eef4' }
 // 最小尺寸：代码级写死
@@ -71,11 +80,15 @@ function loadSettings() {
 }
 
 function saveSettings() {
-  try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2)) } catch (e) {}
+  try {
+    fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true })
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2))
+  } catch (e) {}
 }
 
 let win = null
 let settingsWin = null
+let aboutWin = null
 let tray = null
 let settings = loadSettings()
 let quitting = false
@@ -142,6 +155,27 @@ function createWindow() {
   win.on('closed', () => { win = null })
 }
 
+function createAboutWindow() {
+  if (aboutWin && !aboutWin.isDestroyed()) { aboutWin.focus(); return }
+  aboutWin = new BrowserWindow({
+    width: 420,
+    height: 340,
+    resizable: false,
+    maximizable: false,
+    title: '关于中国时间',
+    autoHideMenuBar: true,
+    backgroundColor: '#101418',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+  aboutWin.setMenuBarVisibility(false)
+  aboutWin.loadFile(path.join(__dirname, 'about.html'))
+  aboutWin.on('closed', () => { aboutWin = null })
+}
+
 function buildTrayMenu() {
   const onTop = !!(win && !win.isDestroyed() && win.isAlwaysOnTop())
   return Menu.buildFromTemplate([
@@ -149,6 +183,7 @@ function buildTrayMenu() {
     { label: '窗口置顶', type: 'checkbox', checked: onTop, click: (item) => toggleOnTop(item.checked) },
     { label: '开机启动', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin, click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }) },
     { label: '重置位置', click: () => { if (win && !win.isDestroyed()) { win.center(); win.show() } } },
+    { label: '关于我们', click: createAboutWindow },
     { type: 'separator' },
     { label: '退出', click: () => { quitting = true; app.quit() } }
   ])
@@ -235,6 +270,16 @@ ipcMain.handle('clock:set-always-on-top', (e, flag) => {
 })
 
 ipcMain.handle('app:quit', () => { quitting = true; app.quit() })
+ipcMain.handle('about:get', () => ({
+  name: '中国时间',
+  version: app.getVersion(),
+  author: 'cuiyuanqing',
+  repo: 'https://github.com/cuiyuanqing/simple_clock',
+  updaterEnabled: UPDATER_ENABLED,
+  update: updater.getStatus()
+}))
+ipcMain.handle('about:open-repo', () => { shell.openExternal('https://github.com/cuiyuanqing/simple_clock') })
+ipcMain.handle('about:install', () => { updater.install() })
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
@@ -246,6 +291,11 @@ if (!gotLock) {
   app.whenReady().then(() => {
     createWindow()
     createTray()
+    if (UPDATER_ENABLED) updater.init()
+    updater.onStatus((s) => {
+      if (aboutWin && !aboutWin.isDestroyed()) aboutWin.webContents.send('update:status', s)
+    })
+    if (process.env.CLOCK_OPEN_ABOUT === '1') createAboutWindow()
   })
 }
 app.on('before-quit', () => { quitting = true })
