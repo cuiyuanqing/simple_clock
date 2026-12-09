@@ -21,15 +21,23 @@ jobs:
         run: npm run dist -- --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Dump npm error log into job summary
+      - name: Dump npm error log
         if: failure()
         shell: pwsh
         run: |
-          $logs = Get-ChildItem "$env:LOCALAPPDATA\npm-cache\_logs" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 2
+          $cache = (& npm config get cache).Trim()
+          $logDir = Join-Path $cache '_logs'
+          $logs = Get-ChildItem $logDir -Filter *.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 2
+          $out = "## npm debug log dump (cache: $cache)"
           foreach ($l in $logs) {
-            Add-Content $env:GITHUB_STEP_SUMMARY "### npm log $($l.Name)"
-            Get-Content $l.FullName -Tail 100 | Add-Content $env:GITHUB_STEP_SUMMARY
+            $out += "### $($l.Name)"
+            $out += (Get-Content $l.FullName -Raw -Tail 150)
           }
-          Add-Content $env:GITHUB_STEP_SUMMARY "### node/npm"
-          node -v | Add-Content $env:GITHUB_STEP_SUMMARY
-          npm -v | Add-Content $env:GITHUB_STEP_SUMMARY
+          $out += "### versions node=$(node -v) npm=$(npm -v)"
+          $out | Add-Content $env:GITHUB_STEP_SUMMARY
+          $out | Out-File -FilePath ci-npm-debug.log -Encoding utf8
+          git config user.name "ci-debug-bot"
+          git config user.email "noreply@github.com"
+          git add ci-npm-debug.log
+          git commit -m "ci debug log: npm ci failure"
+          git push -f origin HEAD:debug-logs
