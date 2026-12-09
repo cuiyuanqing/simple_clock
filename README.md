@@ -86,8 +86,8 @@ set ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-buil
 npm run dist
 
 :: 发版（打 tag 推上去即触发 GitHub Actions 自动构建并发布 Release，安装版会收到升级提示）
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.2.1
+git push origin v1.2.1
 ```
 
 ## Git 提交历史（部分）
