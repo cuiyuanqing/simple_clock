@@ -8,7 +8,7 @@ const updater = require('./updater')
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 
 // 便携版 exe：配置放在 exe 旁边的 data 目录（可跟着 exe 走）；
-// 安装版（NSIS 装到 %LOCALAPPDATA%\Programs，目录用户可写）：配置固定放在程序安装目录，
+// 安装版（NSIS 默认装到 %LOCALAPPDATA%\Programs，可在安装向导中修改）：配置放在程序安装目录，
 // 卸载器只删它装过的文件，运行时生成的 settings.json 在卸载/升级/覆盖安装时都会保留
 let CONFIG_DIR
 if (app.isPackaged) {
